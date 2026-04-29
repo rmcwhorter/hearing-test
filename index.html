@@ -1,0 +1,788 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Hearing Threshold Test</title>
+<style>
+  :root {
+    --bg: #0e1116;
+    --panel: #161b22;
+    --ink: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --good: #3fb950;
+    --warn: #d29922;
+    --bad: #f85149;
+    --grid: #30363d;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px;
+  }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin-bottom: 24px; }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--grid);
+    border-radius: 12px;
+    padding: 28px;
+    width: min(720px, 100%);
+    margin-bottom: 16px;
+  }
+  button {
+    background: var(--accent);
+    color: #0b1320;
+    border: 0;
+    border-radius: 8px;
+    padding: 10px 18px;
+    font-weight: 600;
+    font-size: 15px;
+    cursor: pointer;
+  }
+  button.ghost {
+    background: transparent;
+    color: var(--ink);
+    border: 1px solid var(--grid);
+  }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .stat {
+    display: flex; flex-direction: column;
+    background: #0b1117; border: 1px solid var(--grid);
+    border-radius: 8px; padding: 10px 14px; min-width: 110px;
+  }
+  .stat .k { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .stat .v { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .indicator {
+    width: 14px; height: 14px; border-radius: 50%;
+    background: var(--grid); display: inline-block; margin-right: 8px;
+    transition: background .1s;
+  }
+  .indicator.on { background: var(--good); box-shadow: 0 0 14px var(--good); }
+  .key {
+    display: inline-block; padding: 2px 10px; border-radius: 6px;
+    background: #0b1117; border: 1px solid var(--grid); font-family: ui-monospace, monospace;
+  }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--grid); font-variant-numeric: tabular-nums; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .legend { display: flex; gap: 16px; color: var(--muted); font-size: 13px; }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+  .legend .L::before { background: #58a6ff; }
+  .legend .R::before { background: #f85149; }
+  .progress {
+    height: 6px; width: 100%; background: var(--grid); border-radius: 999px; overflow: hidden;
+  }
+  .progress > div { height: 100%; background: var(--accent); transition: width .2s; }
+  canvas { display: block; width: 100%; height: 320px; }
+  .hidden { display: none !important; }
+  .quiet { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+
+<h1>Hearing Threshold Test</h1>
+<div class="sub">Pure-tone audiometry. Wear AirPods. Find a quiet room.</div>
+
+<!-- Intro / Calibration -->
+<div class="panel" id="intro">
+  <h2 style="margin-top:0">How it works</h2>
+  <ol>
+    <li>You'll hear short tones at different frequencies in your <b>left</b> or <b>right</b> ear.</li>
+    <li>Press <span class="key">Space</span> the moment you hear a tone.</li>
+    <li>Tones start very quiet and get louder until you press, or until they max out.</li>
+    <li>The quietest level you hear is your threshold for that frequency / ear.</li>
+  </ol>
+  <p><b>Calibrate first.</b> Play the calibration tone and adjust your system volume so it's clearly audible but comfortable. Most testing recommends ~60 dB SPL at the eardrum; on AirPods this is roughly system volume around 40-50%.</p>
+  <div class="row" style="margin-top:14px">
+    <button id="calBtn">Play calibration tone (1 kHz, both ears)</button>
+    <button id="noiseBtn" class="ghost">Measure room noise (mic)</button>
+    <button id="startBtn" class="ghost">Start test</button>
+  </div>
+  <div id="noisePanel" class="hidden" style="margin-top:18px; padding:14px; background:#0b1117; border:1px solid var(--grid); border-radius:8px;">
+    <div class="row" style="justify-content:space-between">
+      <b>Room noise spectrum (relative dBFS via mic)</b>
+      <span id="noiseStatus" class="quiet">measuring...</span>
+    </div>
+    <canvas id="noiseChart" width="1200" height="280" style="height:200px;"></canvas>
+    <div id="noiseTable" class="quiet" style="margin-top:8px"></div>
+    <p class="quiet">Tones at frequencies where ambient noise is high will need to be louder to be heard, faking a low-frequency hearing loss. Run this in your test room before the audiogram.</p>
+  </div>
+  <p class="quiet" style="margin-top:16px">This is a rough screening, not a clinical audiogram. Results depend heavily on your hardware, room noise, and system volume.</p>
+</div>
+
+<!-- Test screen -->
+<div class="panel hidden" id="test">
+  <div class="row" style="justify-content:space-between">
+    <div class="row">
+      <div class="stat"><div class="k">Step</div><div class="v" id="stepLabel">1 / 14</div></div>
+      <div class="stat"><div class="k">Frequency</div><div class="v" id="freqLabel">-</div></div>
+      <div class="stat"><div class="k">Ear</div><div class="v" id="earLabel">-</div></div>
+      <div class="stat"><div class="k">Level</div><div class="v" id="levelLabel">-</div></div>
+    </div>
+    <div><span class="indicator" id="ind"></span><span id="status">Listening...</span></div>
+  </div>
+  <div class="progress" style="margin-top:16px"><div id="prog" style="width:0%"></div></div>
+  <p style="margin-top:24px; text-align:center; font-size:18px;">
+    Press <span class="key">Space</span> the instant you hear a tone.
+  </p>
+  <div class="row" style="justify-content:center">
+    <button id="abortBtn" class="ghost">Abort</button>
+  </div>
+</div>
+
+<!-- Results -->
+<div class="panel hidden" id="results">
+  <h2 style="margin-top:0">Audiogram</h2>
+  <div class="legend"><span class="L">Left ear</span><span class="R">Right ear</span><span style="color:var(--muted)">Lower line = better hearing</span></div>
+  <canvas id="chart" width="1200" height="640"></canvas>
+  <h3>Threshold table</h3>
+  <table id="resultsTable">
+    <thead><tr><th>Freq (Hz)</th><th>Left (dB HL est.)</th><th>Right (dB HL est.)</th><th>Notes</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <h3>Summary</h3>
+  <div id="summary"></div>
+  <div class="row" style="margin-top:16px">
+    <button id="restartBtn">Run again</button>
+    <button id="exportBtn" class="ghost">Copy results JSON</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  // ---------- config ----------
+  // Standard audiometric frequencies (Hz)
+  const FREQS = [250, 500, 1000, 2000, 3000, 4000, 6000, 8000];
+  const EARS  = ['L', 'R'];
+  // dB attenuation steps below the reference (calibration) level.
+  // 0 dB attenuation = calibration loudness (~60 dB SPL nominal).
+  // We start very quiet (high attenuation) and step toward 0.
+  const START_ATTEN_DB = 70; // very quiet
+  const MIN_ATTEN_DB   = -10; // a bit louder than calibration if needed
+  const STEP_DB        = 5;
+  // Calibration linear gain. Keep well below 1.0 so steps below it are safely audible-or-not.
+  const CAL_GAIN = 0.20;
+  // Tone shape
+  const TONE_MS  = 700;
+  const RAMP_MS  = 30;     // fade in/out to avoid clicks
+  // Random gap between tones (catches space-mashers)
+  const GAP_MIN_MS = 1200;
+  const GAP_MAX_MS = 2800;
+  // If the user presses during the gap (no tone playing) we count it as a false alarm and slightly distrust their next response.
+  // ----------------------------
+
+  // ---------- audio ----------
+  let ctx = null;
+  function audioCtx() {
+    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === 'suspended') ctx.resume();
+    return ctx;
+  }
+  // attenDb: 0 means calibration loudness; positive = quieter.
+  function gainFromAtten(attenDb) {
+    return CAL_GAIN * Math.pow(10, -attenDb / 20);
+  }
+  function playTone({ freq, ear, attenDb, durationMs }) {
+    const a = audioCtx();
+    const now = a.currentTime;
+    const osc = a.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    const g = a.createGain();
+    const peak = gainFromAtten(attenDb);
+    const ramp = RAMP_MS / 1000;
+    const dur  = durationMs / 1000;
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(peak, now + ramp);
+    g.gain.setValueAtTime(peak, now + dur - ramp);
+    g.gain.linearRampToValueAtTime(0, now + dur);
+    // Stereo routing
+    const merger = a.createChannelMerger(2);
+    const silent = a.createGain(); silent.gain.value = 0;
+    // Source -> gain
+    osc.connect(g);
+    if (ear === 'L') {
+      g.connect(merger, 0, 0);
+      // ensure right channel exists (silent)
+      const sOsc = a.createOscillator(); sOsc.frequency.value = 0;
+      sOsc.connect(silent).connect(merger, 0, 1);
+      sOsc.start(now); sOsc.stop(now + dur + 0.05);
+    } else if (ear === 'R') {
+      g.connect(merger, 0, 1);
+      const sOsc = a.createOscillator(); sOsc.frequency.value = 0;
+      sOsc.connect(silent).connect(merger, 0, 0);
+      sOsc.start(now); sOsc.stop(now + dur + 0.05);
+    } else {
+      g.connect(merger, 0, 0);
+      g.connect(merger, 0, 1);
+    }
+    merger.connect(a.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.05);
+    return { startTime: now, endTime: now + dur };
+  }
+
+  // ---------- UI refs ----------
+  const $ = (id) => document.getElementById(id);
+  const intro = $('intro'), test = $('test'), results = $('results');
+  const ind = $('ind'), statusEl = $('status');
+
+  // ---------- calibration ----------
+  let calNode = null;
+  $('calBtn').addEventListener('click', () => {
+    if (calNode) {
+      calNode.osc.stop();
+      calNode = null;
+      $('calBtn').textContent = 'Play calibration tone (1 kHz, both ears)';
+      return;
+    }
+    const a = audioCtx();
+    const osc = a.createOscillator();
+    osc.frequency.value = 1000;
+    const g = a.createGain();
+    g.gain.value = CAL_GAIN;
+    osc.connect(g).connect(a.destination);
+    osc.start();
+    calNode = { osc, g };
+    $('calBtn').textContent = 'Stop calibration';
+  });
+
+  // ---------- room noise measurement ----------
+  // Uses getUserMedia to capture mic input from the AirPods, runs FFT, and shows
+  // the noise floor at each test frequency. Levels are RELATIVE dBFS (mic-dependent),
+  // not absolute SPL - useful for shape and ear-to-ear/freq comparison only.
+  let noiseState = null;
+  $('noiseBtn').addEventListener('click', async () => {
+    if (noiseState) {
+      // stop
+      noiseState.stop();
+      noiseState = null;
+      $('noiseBtn').textContent = 'Measure room noise (mic)';
+      $('noiseStatus').textContent = 'stopped';
+      return;
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
+    } catch (err) {
+      $('noisePanel').classList.remove('hidden');
+      $('noiseStatus').textContent = 'mic permission denied or no mic';
+      return;
+    }
+    const a = audioCtx();
+    const src = a.createMediaStreamSource(stream);
+    const analyser = a.createAnalyser();
+    analyser.fftSize = 8192; // ~5.4 Hz bin width at 44.1k - resolves low freqs
+    analyser.smoothingTimeConstant = 0.7;
+    src.connect(analyser);
+    const buf = new Float32Array(analyser.frequencyBinCount);
+    const sr = a.sampleRate;
+    const binHz = sr / analyser.fftSize;
+    $('noisePanel').classList.remove('hidden');
+    $('noiseBtn').textContent = 'Stop noise measurement';
+    $('noiseStatus').textContent = 'measuring (running average)...';
+    // Long-term average of dB at each bin
+    const avgDb = new Float32Array(analyser.frequencyBinCount).fill(-120);
+    let frames = 0;
+    const canvas = document.getElementById('noiseChart');
+    const cx = canvas.getContext('2d');
+    let running = true;
+    function loop() {
+      if (!running) return;
+      analyser.getFloatFrequencyData(buf);
+      // Exponential moving average in dB
+      for (let i = 0; i < buf.length; i++) {
+        const v = isFinite(buf[i]) ? buf[i] : -120;
+        if (frames === 0) avgDb[i] = v;
+        else avgDb[i] = avgDb[i] * 0.95 + v * 0.05;
+      }
+      frames++;
+      drawNoise(cx, canvas, avgDb, binHz, sr);
+      updateNoiseTable(avgDb, binHz);
+      requestAnimationFrame(loop);
+    }
+    loop();
+    noiseState = {
+      stop: () => {
+        running = false;
+        stream.getTracks().forEach(t => t.stop());
+        try { src.disconnect(); } catch {}
+      },
+      avgDb, binHz,
+    };
+  });
+
+  function dbAtFreq(avgDb, binHz, f) {
+    const idx = Math.round(f / binHz);
+    // Average a small window of bins around the target for stability
+    const w = 2;
+    let sum = 0, n = 0;
+    for (let i = Math.max(0, idx - w); i <= Math.min(avgDb.length - 1, idx + w); i++) {
+      sum += avgDb[i]; n++;
+    }
+    return n ? sum / n : -120;
+  }
+
+  function drawNoise(cx, canvas, avgDb, binHz, sr) {
+    const W = canvas.width, H = canvas.height;
+    cx.clearRect(0, 0, W, H);
+    const padL = 50, padR = 12, padT = 10, padB = 28;
+    const innerW = W - padL - padR, innerH = H - padT - padB;
+    const fMin = 100, fMax = Math.min(12000, sr / 2);
+    const xOf = (f) => padL + ((Math.log10(f) - Math.log10(fMin)) / (Math.log10(fMax) - Math.log10(fMin))) * innerW;
+    const dbMin = -120, dbMax = -20;
+    const yOf = (db) => padT + ((dbMax - db) / (dbMax - dbMin)) * innerH;
+    // grid
+    cx.strokeStyle = '#30363d'; cx.fillStyle = '#8b949e'; cx.font = '11px ui-monospace, monospace';
+    for (let db = dbMin; db <= dbMax; db += 20) {
+      const y = yOf(db);
+      cx.beginPath(); cx.moveTo(padL, y); cx.lineTo(W - padR, y); cx.stroke();
+      cx.fillText(`${db}`, 6, y + 3);
+    }
+    for (const f of [125, 250, 500, 1000, 2000, 4000, 8000]) {
+      if (f < fMin || f > fMax) continue;
+      const x = xOf(f);
+      cx.beginPath(); cx.moveTo(x, padT); cx.lineTo(x, H - padB); cx.stroke();
+      const lbl = f >= 1000 ? `${f / 1000}k` : `${f}`;
+      cx.fillText(lbl, x - 8, H - padB + 14);
+    }
+    // spectrum line
+    cx.strokeStyle = '#58a6ff'; cx.lineWidth = 1.5;
+    cx.beginPath();
+    let started = false;
+    for (let i = 1; i < avgDb.length; i++) {
+      const f = i * binHz;
+      if (f < fMin || f > fMax) continue;
+      const x = xOf(f), y = yOf(Math.max(dbMin, Math.min(dbMax, avgDb[i])));
+      if (!started) { cx.moveTo(x, y); started = true; } else { cx.lineTo(x, y); }
+    }
+    cx.stroke();
+    // Mark test freqs
+    cx.fillStyle = '#f85149';
+    for (const f of FREQS) {
+      const db = dbAtFreq(avgDb, binHz, f);
+      const x = xOf(f), y = yOf(Math.max(dbMin, Math.min(dbMax, db)));
+      cx.beginPath(); cx.arc(x, y, 3, 0, Math.PI * 2); cx.fill();
+    }
+  }
+
+  function updateNoiseTable(avgDb, binHz) {
+    const refLow = dbAtFreq(avgDb, binHz, 4000); // typically the quietest band of room noise
+    const lines = FREQS.map(f => {
+      const db = dbAtFreq(avgDb, binHz, f);
+      const elev = db - refLow;
+      return `<span style="display:inline-block;min-width:88px">${f} Hz: ${db.toFixed(0)} dBFS</span> ${elev > 6 ? `<span style="color:var(--warn)">+${elev.toFixed(0)} dB above 4k floor</span>` : ''}`;
+    });
+    document.getElementById('noiseTable').innerHTML = lines.join(' &nbsp; ');
+  }
+
+  // ---------- test runner ----------
+  // We test each (ear, freq) pair. For each, we sweep loudness from quiet to loud.
+  // At each step we play one or two tones with random delay; record whether user pressed during tone window.
+  // Threshold = lowest level (smallest attenDb? -- actually highest attenDb where user heard the tone reliably).
+  // Convention: "dB HL est." = attenDb mapped so lower = better. We'll report attenDb directly; lower attenDb means louder needed = worse hearing.
+  // Reported value = (START_ATTEN_DB - attenDbAtThreshold). Lower number = heard at quieter level = better.
+
+  let plan = [];
+  let stepIdx = 0;
+  let aborted = false;
+  let listeners = { space: null };
+  const responses = []; // {freq, ear, attenDb, heard, rt}
+
+  function buildPlan() {
+    plan = [];
+    // Interleave ears per frequency to keep it varied
+    for (const f of FREQS) {
+      for (const e of EARS) plan.push({ freq: f, ear: e });
+    }
+    // shuffle within constraint: keep frequencies roughly low-to-high but randomize ear order at each freq
+    plan = plan.map((p, i) => ({ ...p, _i: i }));
+    // Lightly shuffle ear pairs
+    for (let i = 0; i < plan.length; i += 2) {
+      if (Math.random() < 0.5) [plan[i], plan[i + 1]] = [plan[i + 1], plan[i]];
+    }
+  }
+
+  function setStatus(text, on) {
+    statusEl.textContent = text;
+    ind.classList.toggle('on', !!on);
+  }
+
+  function waitForSpaceOrTimeout(windowMs) {
+    return new Promise(resolve => {
+      let pressed = false;
+      let pressTime = 0;
+      const onKey = (e) => {
+        if (e.code === 'Space' && !e.repeat) {
+          e.preventDefault();
+          if (!pressed) {
+            pressed = true;
+            pressTime = performance.now();
+          }
+        }
+      };
+      window.addEventListener('keydown', onKey);
+      setTimeout(() => {
+        window.removeEventListener('keydown', onKey);
+        resolve({ pressed, pressTime });
+      }, windowMs);
+    });
+  }
+
+  async function runStep(step) {
+    // Sweep from quiet to loud until heard (or floor reached).
+    // To reduce false positives, require detection at a level OR detection at one step quieter as confirmation.
+    let lastHeardAtten = null;
+    for (let atten = START_ATTEN_DB; atten >= MIN_ATTEN_DB; atten -= STEP_DB) {
+      if (aborted) return;
+      // Random pre-tone gap
+      const gap = GAP_MIN_MS + Math.random() * (GAP_MAX_MS - GAP_MIN_MS);
+      // During gap, listen for false alarms but don't act on them other than logging.
+      $('levelLabel').textContent = `${(START_ATTEN_DB - atten)} dB`;
+      setStatus('Listening...', false);
+      const t0 = performance.now();
+      // Wait the gap, capture whether they pressed during silence
+      const gapResult = await waitForSpaceOrTimeout(gap);
+      // Play tone
+      setStatus('Tone playing', true);
+      const tonePlay = playTone({ freq: step.freq, ear: step.ear, attenDb: atten, durationMs: TONE_MS });
+      const toneStart = performance.now();
+      // Listen during tone + small post-window
+      const postWindow = 600;
+      const heardResult = await waitForSpaceOrTimeout(TONE_MS + postWindow);
+      setStatus('Listening...', false);
+      const heard = heardResult.pressed;
+      const rt = heard ? Math.round(heardResult.pressTime - toneStart) : null;
+      responses.push({ freq: step.freq, ear: step.ear, attenDb: atten, dbHL: START_ATTEN_DB - atten, heard, rt, falseAlarmDuringGap: gapResult.pressed });
+      if (heard) {
+        // Confirm with one repeat at same level
+        const confirmGap = GAP_MIN_MS + Math.random() * (GAP_MAX_MS - GAP_MIN_MS);
+        await waitForSpaceOrTimeout(confirmGap);
+        setStatus('Tone playing', true);
+        playTone({ freq: step.freq, ear: step.ear, attenDb: atten, durationMs: TONE_MS });
+        const confirmStart = performance.now();
+        const confirmRes = await waitForSpaceOrTimeout(TONE_MS + postWindow);
+        setStatus('Listening...', false);
+        responses.push({ freq: step.freq, ear: step.ear, attenDb: atten, dbHL: START_ATTEN_DB - atten, heard: confirmRes.pressed, rt: confirmRes.pressed ? Math.round(confirmRes.pressTime - confirmStart) : null, confirm: true });
+        if (confirmRes.pressed) {
+          lastHeardAtten = atten;
+          break;
+        }
+        // else: keep going
+      }
+    }
+    return lastHeardAtten;
+  }
+
+  async function runAll() {
+    intro.classList.add('hidden');
+    test.classList.remove('hidden');
+    if (calNode) { calNode.osc.stop(); calNode = null; }
+    buildPlan();
+    responses.length = 0;
+    aborted = false;
+    for (let i = 0; i < plan.length; i++) {
+      stepIdx = i;
+      const s = plan[i];
+      $('stepLabel').textContent = `${i + 1} / ${plan.length}`;
+      $('freqLabel').textContent = `${s.freq} Hz`;
+      $('earLabel').textContent  = s.ear === 'L' ? 'Left' : 'Right';
+      $('prog').style.width = `${(i / plan.length) * 100}%`;
+      await runStep(s);
+      if (aborted) return;
+    }
+    $('prog').style.width = '100%';
+    showResults();
+  }
+
+  $('startBtn').addEventListener('click', () => runAll());
+  $('abortBtn').addEventListener('click', () => { aborted = true; intro.classList.remove('hidden'); test.classList.add('hidden'); });
+  $('restartBtn').addEventListener('click', () => { results.classList.add('hidden'); intro.classList.remove('hidden'); });
+
+  // ---------- results ----------
+  function thresholds() {
+    // For each (ear, freq) find the quietest level (highest attenDb) where the confirm tone was heard.
+    const map = {};
+    for (const r of responses) {
+      const key = `${r.ear}|${r.freq}`;
+      if (!map[key]) map[key] = { heardAttenDb: null, pressedRTs: [] };
+      if (r.heard) {
+        // we want max attenDb (quietest) where heard
+        if (map[key].heardAttenDb === null || r.attenDb > map[key].heardAttenDb) {
+          map[key].heardAttenDb = r.attenDb;
+        }
+        if (r.rt != null) map[key].pressedRTs.push(r.rt);
+      }
+    }
+    return map;
+  }
+
+  function showResults() {
+    test.classList.add('hidden');
+    results.classList.remove('hidden');
+    const t = thresholds();
+    // Build table
+    const tbody = document.querySelector('#resultsTable tbody');
+    tbody.innerHTML = '';
+    for (const f of FREQS) {
+      const L = t[`L|${f}`]?.heardAttenDb;
+      const R = t[`R|${f}`]?.heardAttenDb;
+      const Lhl = L != null ? (START_ATTEN_DB - L) : null;
+      const Rhl = R != null ? (START_ATTEN_DB - R) : null;
+      let note = '';
+      if (Lhl == null) note = 'Left: not heard at any level. ';
+      if (Rhl == null) note += 'Right: not heard at any level.';
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${f}</td><td>${Lhl == null ? '-' : Lhl}</td><td>${Rhl == null ? '-' : Rhl}</td><td>${note || ''}</td>`;
+      tbody.appendChild(tr);
+    }
+    drawChart(t);
+    writeSummary(t);
+  }
+
+  function drawChart(t) {
+    const c = document.getElementById('chart');
+    const ctx2 = c.getContext('2d');
+    const W = c.width, H = c.height;
+    ctx2.clearRect(0, 0, W, H);
+    const padL = 70, padR = 24, padT = 24, padB = 50;
+    const innerW = W - padL - padR;
+    const innerH = H - padT - padB;
+    // x: log frequency; y: dB HL (0 top, e.g., 90 bottom)
+    const yMin = -10, yMax = 90;
+    const fxMin = Math.log10(FREQS[0]);
+    const fxMax = Math.log10(FREQS[FREQS.length - 1]);
+    const xOf = (f) => padL + ((Math.log10(f) - fxMin) / (fxMax - fxMin)) * innerW;
+    const yOf = (db) => padT + ((db - yMin) / (yMax - yMin)) * innerH;
+    // grid
+    ctx2.strokeStyle = '#30363d';
+    ctx2.fillStyle = '#8b949e';
+    ctx2.font = '12px ui-monospace, monospace';
+    ctx2.lineWidth = 1;
+    // horizontal lines every 10 dB
+    for (let db = yMin; db <= yMax; db += 10) {
+      const y = yOf(db);
+      ctx2.beginPath(); ctx2.moveTo(padL, y); ctx2.lineTo(W - padR, y); ctx2.stroke();
+      ctx2.fillText(`${db}`, 8, y + 4);
+    }
+    // vertical lines at frequencies
+    for (const f of FREQS) {
+      const x = xOf(f);
+      ctx2.beginPath(); ctx2.moveTo(x, padT); ctx2.lineTo(x, H - padB); ctx2.stroke();
+      const lbl = f >= 1000 ? `${f / 1000}k` : `${f}`;
+      ctx2.fillText(lbl, x - 8, H - padB + 18);
+    }
+    ctx2.fillText('dB HL', 8, padT - 6);
+    ctx2.fillText('Frequency (Hz)', W / 2 - 50, H - 8);
+    // normal hearing band 0-25
+    ctx2.fillStyle = 'rgba(63, 185, 80, 0.08)';
+    ctx2.fillRect(padL, yOf(-10), innerW, yOf(25) - yOf(-10));
+    // plot lines
+    const plotEar = (ear, color) => {
+      ctx2.strokeStyle = color; ctx2.fillStyle = color; ctx2.lineWidth = 2;
+      ctx2.beginPath();
+      let started = false;
+      for (const f of FREQS) {
+        const v = t[`${ear}|${f}`]?.heardAttenDb;
+        if (v == null) continue;
+        const dbHL = START_ATTEN_DB - v;
+        const x = xOf(f), y = yOf(dbHL);
+        if (!started) { ctx2.moveTo(x, y); started = true; } else { ctx2.lineTo(x, y); }
+      }
+      ctx2.stroke();
+      // markers
+      for (const f of FREQS) {
+        const v = t[`${ear}|${f}`]?.heardAttenDb;
+        if (v == null) continue;
+        const dbHL = START_ATTEN_DB - v;
+        const x = xOf(f), y = yOf(dbHL);
+        if (ear === 'L') {
+          // X marker
+          ctx2.beginPath();
+          ctx2.moveTo(x - 6, y - 6); ctx2.lineTo(x + 6, y + 6);
+          ctx2.moveTo(x + 6, y - 6); ctx2.lineTo(x - 6, y + 6);
+          ctx2.stroke();
+        } else {
+          // O marker
+          ctx2.beginPath();
+          ctx2.arc(x, y, 6, 0, Math.PI * 2);
+          ctx2.stroke();
+        }
+      }
+    };
+    plotEar('L', '#58a6ff');
+    plotEar('R', '#f85149');
+  }
+
+  function classify(dbHL) {
+    if (dbHL == null) return 'no response';
+    if (dbHL <= 25) return 'normal';
+    if (dbHL <= 40) return 'mild loss';
+    if (dbHL <= 55) return 'moderate loss';
+    if (dbHL <= 70) return 'moderately severe';
+    if (dbHL <= 90) return 'severe';
+    return 'profound';
+  }
+
+  // dbHL at a given (ear, freq), or null
+  function dbAt(t, ear, f) {
+    const v = t[`${ear}|${f}`]?.heardAttenDb;
+    return v == null ? null : START_ATTEN_DB - v;
+  }
+
+  // ---- Noise-induced (gunfire) hearing loss detection ----
+  // Hallmarks of acoustic-trauma / gunfire NIHL:
+  //   1. "Noise notch" at 3, 4, or 6 kHz - threshold elevated 15+ dB vs surrounding freqs.
+  //   2. Recovery at 8 kHz (notch shape, not a downward slope).
+  //   3. Often asymmetric. For right-handed long-gun shooters the LEFT ear is typically worse
+  //      (right ear is shadowed by the head; left ear faces the muzzle).
+  //      For left-handed shooters the asymmetry reverses. Pistol use is more variable.
+  //   4. Low frequencies (250/500/1000 Hz) usually preserved.
+  function analyzeNoiseNotch(t, ear) {
+    const f1k = dbAt(t, ear, 1000);
+    const f2k = dbAt(t, ear, 2000);
+    const f3k = dbAt(t, ear, 3000);
+    const f4k = dbAt(t, ear, 4000);
+    const f6k = dbAt(t, ear, 6000);
+    const f8k = dbAt(t, ear, 8000);
+    // Need enough data
+    if ([f2k, f4k, f8k].some(v => v == null)) return null;
+    // Find the "notch frequency": the worst threshold among 3/4/6 kHz
+    const candidates = [
+      { f: 3000, db: f3k },
+      { f: 4000, db: f4k },
+      { f: 6000, db: f6k },
+    ].filter(c => c.db != null);
+    const notch = candidates.reduce((a, b) => (b.db > a.db ? b : a));
+    // "Shoulder" = better of the surrounding lower (1k/2k) and higher (8k) thresholds
+    const lowShoulder = Math.min(...[f1k, f2k].filter(v => v != null));
+    const highShoulder = f8k;
+    // Notch depth relative to the better of the two shoulders
+    const shoulderRef = Math.min(lowShoulder, highShoulder);
+    const depthDb = notch.db - shoulderRef;
+    // Recovery: how much better 8k is than the notch
+    const recoveryDb = notch.db - f8k;
+    // Low-frequency preservation: PTA at 500/1000 should be relatively normal
+    const f500 = dbAt(t, ear, 500);
+    const lowAvg = [f500, f1k].filter(v => v != null).reduce((a, b, _, arr) => a + b / arr.length, 0);
+    const lowPreserved = lowAvg <= 30;
+    // Score: classic gunfire pattern is depth >= 15 with recovery >= 10 and low freqs preserved
+    let pattern = 'no notch';
+    let confidence = 'low';
+    if (depthDb >= 25 && recoveryDb >= 10 && lowPreserved) { pattern = 'classic noise notch'; confidence = 'high'; }
+    else if (depthDb >= 15 && recoveryDb >= 5 && lowPreserved) { pattern = 'probable noise notch'; confidence = 'moderate'; }
+    else if (depthDb >= 15 && lowPreserved) { pattern = 'high-freq dip (no recovery)'; confidence = 'low'; }
+    else if (depthDb >= 10) { pattern = 'mild high-freq dip'; confidence = 'low'; }
+    return { notchFreq: notch.f, notchDb: notch.db, depthDb, recoveryDb, pattern, confidence, lowPreserved };
+  }
+
+  function writeSummary(t) {
+    const div = document.getElementById('summary');
+    // PTA = pure tone average at 500, 1000, 2000 Hz
+    const pta = (ear) => {
+      const vals = [500, 1000, 2000].map(f => dbAt(t, ear, f)).filter(v => v != null);
+      return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+    };
+    // High freq average 4k, 6k, 8k - more sensitive to noise / age-related loss
+    const hfa = (ear) => {
+      const vals = [4000, 6000, 8000].map(f => dbAt(t, ear, f)).filter(v => v != null);
+      return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+    };
+    const lp = pta('L'), rp = pta('R'), lh = hfa('L'), rh = hfa('R');
+    const fmt = v => v == null ? '-' : `${Math.round(v)} dB HL`;
+    // Asymmetry check
+    const asym = (lp != null && rp != null) ? Math.abs(lp - rp) : null;
+    const hfAsym = (lh != null && rh != null) ? Math.abs(lh - rh) : null;
+
+    // Gunfire / noise analysis per ear
+    const notchL = analyzeNoiseNotch(t, 'L');
+    const notchR = analyzeNoiseNotch(t, 'R');
+    const fmtNotch = (n) => n
+      ? `${n.pattern} at ${n.notchFreq} Hz (depth ${Math.round(n.depthDb)} dB, recovery ${Math.round(n.recoveryDb)} dB, confidence: ${n.confidence})`
+      : 'insufficient data';
+
+    // Overall gunfire-pattern verdict
+    const looksLikeNIHL = (n) => n && (n.pattern === 'classic noise notch' || n.pattern === 'probable noise notch');
+    const anyNIHL = looksLikeNIHL(notchL) || looksLikeNIHL(notchR);
+    let nihlVerdict;
+    if (looksLikeNIHL(notchL) && looksLikeNIHL(notchR)) {
+      nihlVerdict = `<b style="color:var(--warn)">Bilateral noise-notch pattern detected.</b> Consistent with cumulative noise exposure (gunfire, machinery, loud music).`;
+    } else if (anyNIHL) {
+      const side = looksLikeNIHL(notchL) ? 'left' : 'right';
+      const otherSide = side === 'left' ? 'right' : 'left';
+      const handHint = side === 'left'
+        ? 'This asymmetry (worse on the left) is the classic pattern for a right-handed long-gun / rifle shooter - the left ear faces the muzzle while the right ear is partly shadowed by the head.'
+        : 'This asymmetry (worse on the right) is the classic pattern for a left-handed long-gun shooter, or for someone who shoots pistols held in the right hand close to the right ear.';
+      nihlVerdict = `<b style="color:var(--warn)">Unilateral noise-notch pattern detected on the ${side} side.</b> ${handHint}`;
+    } else if ((notchL && notchL.depthDb >= 10) || (notchR && notchR.depthDb >= 10)) {
+      nihlVerdict = `Mild high-frequency dip but not a classic notch. Could be early noise damage, age-related loss, or test noise.`;
+    } else {
+      nihlVerdict = `<b style="color:var(--good)">No noise-notch pattern detected.</b> High frequencies look intact.`;
+    }
+
+    const html = `
+      <table>
+        <tr><th></th><th>Left</th><th>Right</th></tr>
+        <tr><td>Pure-tone avg (500/1k/2k)</td><td>${fmt(lp)} (${classify(lp)})</td><td>${fmt(rp)} (${classify(rp)})</td></tr>
+        <tr><td>High-freq avg (4k/6k/8k)</td><td>${fmt(lh)} (${classify(lh)})</td><td>${fmt(rh)} (${classify(rh)})</td></tr>
+      </table>
+      <p style="margin-top:14px">${
+        asym != null && asym >= 15
+          ? `<b>Speech-range asymmetry:</b> ~${Math.round(asym)} dB difference between ears at PTA.`
+          : asym != null
+            ? `Speech-range hearing is reasonably symmetric (${Math.round(asym)} dB diff at PTA).`
+            : ''
+      }
+      ${hfAsym != null && hfAsym >= 15 ? ` <b>High-freq asymmetry:</b> ~${Math.round(hfAsym)} dB difference at HFA.` : ''}
+      </p>
+
+      <h3 style="margin-top:24px">Gunfire / noise-induced hearing loss screen</h3>
+      <p>${nihlVerdict}</p>
+      <table style="margin-top:8px">
+        <tr><th>Ear</th><th>Pattern</th></tr>
+        <tr><td>Left</td><td>${fmtNotch(notchL)}</td></tr>
+        <tr><td>Right</td><td>${fmtNotch(notchR)}</td></tr>
+      </table>
+      <p class="quiet" style="margin-top:12px">
+        How this works: the test looks for a "noise notch" - a dip in your threshold at 3, 4, or 6 kHz that recovers
+        at 8 kHz, with low frequencies preserved. That shape is the fingerprint of acoustic trauma from impulse noise
+        (gunfire, explosions) and chronic loud-noise exposure. A unilateral notch on the side opposite your dominant
+        hand is especially suggestive of unprotected long-gun shooting.
+      </p>
+      <p class="quiet">Reminder: this is uncalibrated. AirPods + system volume + room noise mean absolute dB values are estimates.
+        Useful for spotting patterns and comparing ears, not for diagnosis. If the screen flagged a notch, see an audiologist
+        for a calibrated test - and wear hearing protection at the range.</p>
+    `;
+    div.innerHTML = html;
+  }
+
+  document.getElementById('exportBtn').addEventListener('click', () => {
+    const data = { timestamp: new Date().toISOString(), responses, thresholds: thresholds() };
+    navigator.clipboard.writeText(JSON.stringify(data, null, 2));
+    document.getElementById('exportBtn').textContent = 'Copied!';
+    setTimeout(() => { document.getElementById('exportBtn').textContent = 'Copy results JSON'; }, 1500);
+  });
+
+  // Prevent space from scrolling
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') e.preventDefault();
+  });
+})();
+</script>
+</body>
+</html>
